@@ -32,29 +32,27 @@ A meter without solar reports only consumption.
 - A SmartHub login without a second factor. Logins that require two-factor authentication are not supported.
 - Home Assistant 2026.12.0 or newer, with the recorder enabled (it is by default).
 
+<!-- ha-marketplace:exclude-start -->
 ---
 
 ## Installation Instructions
 
-### Installation via HACS
+### Installation from the Marketplace
 
-To install this integration via HACS (Home Assistant Community Store), follow these steps:
+From Home Assistant 2026.11 the built-in Marketplace installs custom integrations and replaces HACS. Open this repository in the Marketplace of your own Home Assistant:
 
-1. Open **Home Assistant** and go to **HACS** > **Integrations**.
-2. Click on the three-dot menu in the upper-right corner and select **Custom Repositories**.
-3. In the repository URL field, add the following: [https://github.com/trooperthorn/ha-electric-usage-downloader](https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage)
-4. Set the **Category** to **Integration** and click **Add**.
-5. After adding the repository, search for `HA Electric Usage Downloader` in the HACS Integrations tab.
-6. Click **Install**.
-7. Restart Home Assistant to apply the changes.
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=trooperthorn&repository=ha-SmartHub_coop-electric-usage&category=integration)
+
+If the Marketplace does not know the repository yet, it offers to add it as a custom repository first, which needs a GitHub connection. Then install **HA SmartHub COOP Electric Usage**. A first install loads without a restart; an update asks for one through a repair with a restart button.
 
 ### Manual Installation
 
 If you prefer to install the integration manually:
 
-1. Download the latest version of the integration from the GitHub repository: [https://github.com/trooperthorn/ha-electric-usage-downloader](https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage)
+1. Download the latest version of the integration from the GitHub repository: [https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage](https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage)
 2. Copy the `ha_electric_usage_downloader` folder from `custom_components/` into your Home Assistant `custom_components/` directory.
 3. Restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ---
 

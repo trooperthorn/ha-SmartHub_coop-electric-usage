@@ -1,10 +1,16 @@
 {
   "domain": "ha_electric_usage_downloader",
   "name": "SmartHub Co-op Electric Usage",
+  "categories": [
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@trooperthorn"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "dependencies": [
     "recorder"
   ],
