@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import aiohttp
+import pytest
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.recorder.common import (
     async_wait_recording_done,
@@ -17,6 +24,7 @@ from custom_components.ha_electric_usage_downloader.api import (
     ServiceLocation,
     SmartHubAuthError,
     SmartHubConnectionError,
+    SmartHubUnreachableError,
     parse_usage,
 )
 from custom_components.ha_electric_usage_downloader.const import DOMAIN
@@ -25,7 +33,12 @@ from custom_components.ha_electric_usage_downloader.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 
+from .conftest import LOGIN_OK, FakeResponse, FakeSession, certificate_error, dns_error
+
 CLIENT = "custom_components.ha_electric_usage_downloader.api.SmartHubClient"
+SESSION = "custom_components.ha_electric_usage_downloader.async_create_clientsession"
+COORDINATOR_LOGGER = "custom_components.ha_electric_usage_downloader.coordinator"
+POLL = "/services/secured/utility-usage/poll"
 DATA = {
     "host": "example.smarthub.coop",
     "username": "u",
@@ -103,11 +116,87 @@ async def test_auth_failure_starts_reauth(hass: HomeAssistant):
     )
 
 
-async def test_connection_failure_retries(hass: HomeAssistant):
+@pytest.mark.parametrize("error", [SmartHubConnectionError, SmartHubUnreachableError])
+async def test_connection_failure_retries(hass: HomeAssistant, error):
     entry = _entry(hass)
-    with patch(f"{CLIENT}.async_get_usage", side_effect=SmartHubConnectionError("x")):
+    with patch(f"{CLIENT}.async_get_usage", side_effect=error("x")):
         await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    ("make_error", "expected", "level", "message"),
+    [
+        pytest.param(
+            dns_error, UpdateFailedUnreachable, logging.INFO, "is unavailable", id="dns"
+        ),
+        pytest.param(
+            aiohttp.ServerDisconnectedError,
+            UpdateFailedUnreachable,
+            logging.INFO,
+            "is unavailable",
+            id="disconnected",
+        ),
+        pytest.param(
+            TimeoutError,
+            UpdateFailedUnreachable,
+            logging.INFO,
+            "is unavailable",
+            id="timeout",
+        ),
+        pytest.param(
+            certificate_error,
+            UpdateFailed,
+            logging.ERROR,
+            "Error fetching",
+            id="certificate",
+        ),
+        pytest.param(
+            lambda: FakeResponse(503),
+            UpdateFailed,
+            logging.ERROR,
+            "Error fetching",
+            id="http-503",
+        ),
+    ],
+)
+async def test_refresh_failure_logging(
+    hass: HomeAssistant, poll_complete, caplog, make_error, expected, level, message
+):
+    """An unreachable portal logs once at INFO; a portal that answered logs at ERROR.
+
+    The session is scripted below the client, so the error travels the same
+    path as in production: aiohttp, client, coordinator.
+    """
+    session = FakeSession(
+        {
+            "/ui/": [FakeResponse()],
+            "/services/oauth/auth/v2": [FakeResponse(200, LOGIN_OK)],
+            POLL: [FakeResponse(200, poll_complete), make_error()],
+        }
+    )
+    entry = _entry(hass)
+    with patch(SESSION, return_value=session):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger=COORDINATOR_LOGGER)
+    await coordinator.async_refresh()
+
+    assert type(coordinator.last_exception) is expected
+    assert not coordinator.last_update_success
+    records = [
+        r
+        for r in caplog.records
+        if r.name == COORDINATOR_LOGGER and r.levelno >= logging.INFO
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == level
+    assert message in records[0].getMessage()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_migrate_v1_single_location(hass: HomeAssistant, poll_complete):

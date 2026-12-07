@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ssl
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -13,11 +14,18 @@ from custom_components.ha_electric_usage_downloader.api import (
     SmartHubAuthError,
     SmartHubClient,
     SmartHubConnectionError,
+    SmartHubUnreachableError,
     _parse_expiry,
     parse_usage,
 )
 
-from .conftest import LOGIN_OK, FakeResponse, FakeSession
+from .conftest import (
+    LOGIN_OK,
+    FakeResponse,
+    FakeSession,
+    certificate_error,
+    dns_error,
+)
 
 HOST = "example.smarthub.coop"
 LOC = ServiceLocation("1000001", "900001")
@@ -153,6 +161,81 @@ async def test_request_errors():
         client, _ = _client(routes)
         with pytest.raises(SmartHubConnectionError):
             await client.async_get_service_locations()
+
+
+def _tls_error_after_handshake() -> aiohttp.ClientOSError:
+    """What aiohttp raises when TLS fails on an open connection.
+
+    aiohttp's ``connection_lost`` wraps the ``ssl.SSLError`` in a
+    ``ClientOSError``: the connection dropped, so the portal is unreachable.
+    """
+    err = aiohttp.ClientOSError()
+    err.__cause__ = ssl.SSLError(1, "[SSL: DECRYPTION_FAILED_OR_BAD_RECORD_MAC]")
+    return err
+
+
+UNREACHABLE = [
+    pytest.param(dns_error, id="dns"),
+    pytest.param(aiohttp.ServerDisconnectedError, id="disconnected"),
+    pytest.param(aiohttp.ServerTimeoutError, id="server-timeout"),
+    pytest.param(_tls_error_after_handshake, id="tls-after-handshake"),
+    pytest.param(TimeoutError, id="timeout"),
+]
+ANSWERED = [
+    pytest.param(lambda: FakeResponse(500), id="http-500"),
+    pytest.param(lambda: FakeResponse(200, ValueError()), id="not-json"),
+    pytest.param(certificate_error, id="certificate"),
+    pytest.param(aiohttp.ClientPayloadError, id="payload"),
+]
+
+
+@pytest.mark.parametrize("make_error", UNREACHABLE)
+async def test_login_unreachable(make_error):
+    error = make_error()
+    client, _ = _client({"/ui/": [error]})
+    with pytest.raises(SmartHubUnreachableError) as caught:
+        await client.async_login()
+    assert caught.value.__cause__ is error
+
+
+@pytest.mark.parametrize("make_error", UNREACHABLE)
+async def test_request_unreachable(make_error):
+    error = make_error()
+    routes = _login_routes()
+    routes["/services/secured/accounts"] = [error]
+    client, _ = _client(routes)
+    with pytest.raises(SmartHubUnreachableError) as caught:
+        await client.async_get_service_locations()
+    assert caught.value.__cause__ is error
+
+
+@pytest.mark.parametrize("make_error", ANSWERED)
+async def test_login_answered_is_not_unreachable(make_error):
+    client, _ = _client(
+        {"/ui/": [FakeResponse()], "/services/oauth/auth/v2": [make_error()]}
+    )
+    with pytest.raises(SmartHubConnectionError) as caught:
+        await client.async_login()
+    assert not isinstance(caught.value, SmartHubUnreachableError)
+
+
+@pytest.mark.parametrize("make_error", ANSWERED)
+async def test_request_answered_is_not_unreachable(make_error):
+    routes = _login_routes()
+    routes["/services/secured/accounts"] = [make_error()]
+    client, _ = _client(routes)
+    with pytest.raises(SmartHubConnectionError) as caught:
+        await client.async_get_service_locations()
+    assert not isinstance(caught.value, SmartHubUnreachableError)
+
+
+async def test_certificate_failure_keeps_its_reason():
+    """A certificate failure names itself rather than reading as an outage."""
+    client, _ = _client({"/ui/": [certificate_error()]})
+    with pytest.raises(SmartHubConnectionError) as caught:
+        await client.async_login()
+    assert not isinstance(caught.value, SmartHubUnreachableError)
+    assert "CERTIFICATE_VERIFY_FAILED" in str(caught.value)
 
 
 async def test_usage_polls_until_complete(poll_complete):

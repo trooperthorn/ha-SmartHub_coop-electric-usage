@@ -43,6 +43,10 @@ class SmartHubConnectionError(SmartHubError):
     """The portal could not be reached or returned an unexpected response."""
 
 
+class SmartHubUnreachableError(SmartHubConnectionError):
+    """The portal did not answer: no connection, a dropped one, or a timeout."""
+
+
 # Names kept so existing imports and tests do not break during the transition.
 ElectricUsageAuthError = SmartHubAuthError
 ElectricUsageConnectionError = SmartHubConnectionError
@@ -134,7 +138,9 @@ class SmartHubClient:
                     )
                 body = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
-            raise SmartHubConnectionError(f"Cannot reach {self._base}: {err}") from err
+            raise _transport_error(f"Cannot reach {self._base}: {err}", err) from err
+        except TimeoutError as err:
+            raise SmartHubUnreachableError("Login timed out") from err
         except ValueError as err:
             raise SmartHubConnectionError("Login response was not JSON") from err
 
@@ -185,7 +191,9 @@ class SmartHubClient:
                         )
                     return await resp.json(content_type=None)
             except aiohttp.ClientError as err:
-                raise SmartHubConnectionError(f"Error calling {path}: {err}") from err
+                raise _transport_error(f"Error calling {path}: {err}", err) from err
+            except TimeoutError as err:
+                raise SmartHubUnreachableError(f"{path} timed out") from err
             except ValueError as err:
                 raise SmartHubConnectionError(f"{path} did not return JSON") from err
         raise SmartHubAuthError(f"{path} rejected a fresh session")  # pragma: no cover
@@ -231,6 +239,21 @@ class SmartHubClient:
                 raise SmartHubConnectionError(f"Usage poll returned status {status!r}")
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
         raise SmartHubConnectionError("Usage poll did not complete in time")
+
+
+def _transport_error(message: str, err: aiohttp.ClientError) -> SmartHubConnectionError:
+    """Wrap an aiohttp error, telling a portal that did not answer from one that did.
+
+    A connection that could not be made, or that dropped, is unreachable. A TLS
+    failure during the handshake (``ClientSSLError``, certificate verification
+    included) is not: the host answered and failed verification. Neither is an
+    error about the response itself, such as an incomplete payload.
+    """
+    if isinstance(err, aiohttp.ClientConnectionError) and not isinstance(
+        err, aiohttp.ClientSSLError
+    ):
+        return SmartHubUnreachableError(message)
+    return SmartHubConnectionError(message)
 
 
 def _parse_expiry(body: dict[str, Any]) -> datetime:
