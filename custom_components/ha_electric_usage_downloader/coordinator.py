@@ -27,7 +27,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -36,6 +40,7 @@ from .api import (
     SmartHubAuthError,
     SmartHubClient,
     SmartHubError,
+    SmartHubUnreachableError,
     UsageResult,
 )
 from .const import DOMAIN, INITIAL_BACKFILL, REFRESH_WINDOW, SCAN_INTERVAL
@@ -94,6 +99,8 @@ class SmartHubCoordinator(DataUpdateCoordinator[dict[str, ChannelSummary]]):
             usage = await self.client.async_get_usage(self.location, start, now)
         except SmartHubAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
+        except SmartHubUnreachableError as err:
+            raise UpdateFailedUnreachable(str(err)) from err
         except SmartHubError as err:
             raise UpdateFailed(str(err)) from err
 

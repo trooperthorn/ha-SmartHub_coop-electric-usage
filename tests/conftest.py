@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import json
+import ssl
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import aiohttp
 import pytest
-
-pytest_plugins = "pytest_homeassistant_custom_component"
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(recorder_mock, enable_custom_integrations):
+def auto_recorder(recorder_mock):
     """Every test gets a recorder: the integration depends on it for statistics."""
     yield
 
@@ -62,7 +63,9 @@ class FakeSession:
         path = url.split(".coop", 1)[1]
         self.calls.append((method, path, kwargs))
         item = self.routes[path].pop(0)
-        if isinstance(item, Exception) and not isinstance(item, ValueError):
+        # aiohttp's certificate error is also a ValueError, so any exception
+        # raises here; a body that fails to parse goes in FakeResponse instead.
+        if isinstance(item, Exception):
             raise item
         return item
 
@@ -81,3 +84,27 @@ LOGIN_OK = {
     "authorizationToken": "tok",
     "expiration": 4102444800000,
 }
+
+
+def _connection_key() -> Any:
+    """Stand in for aiohttp's ConnectionKey, with the fields its errors print."""
+    return SimpleNamespace(
+        host="example.smarthub.coop", port=443, ssl=True, is_ssl=True
+    )
+
+
+def dns_error() -> aiohttp.ClientConnectorDNSError:
+    """What aiohttp raises when the portal's host name does not resolve."""
+    return aiohttp.ClientConnectorDNSError(
+        _connection_key(), OSError(-2, "Name or service not known")
+    )
+
+
+def certificate_error() -> aiohttp.ClientConnectorCertificateError:
+    """What aiohttp raises when the portal's certificate fails verification."""
+    return aiohttp.ClientConnectorCertificateError(
+        _connection_key(),
+        ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"
+        ),
+    )
