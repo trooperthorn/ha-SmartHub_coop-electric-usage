@@ -30,7 +30,7 @@ A meter without solar reports only consumption.
 ## Requirements
 
 - A SmartHub login without a second factor. Logins that require two-factor authentication are not supported.
-- Home Assistant 2026.9.0 or newer, with the recorder enabled (it is by default).
+- Home Assistant 2026.12.0 or newer, with the recorder enabled (it is by default).
 
 ---
 
