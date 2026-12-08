@@ -18,5 +18,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage/issues",
   "requirements": [],
-  "version": "2026.12.07.1"
+  "version": "2026.12.07.2"
 }
