@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant import config_entries
@@ -51,6 +51,97 @@ async def test_bare_provider_name_creates_entry(hass: HomeAssistant):
     with patch(GET_LOCS, return_value=ONE), patch(SETUP, return_value=True):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], bare)
     assert result["data"]["host"] == "example.smarthub.coop"
+
+
+@pytest.mark.parametrize(
+    ("provider", "host"),
+    [
+        ("blue", "blue.smarthub.coop"),
+        ("  Blue  ", "blue.smarthub.coop"),
+        ("blue.smarthub.coop", "blue.smarthub.coop"),
+        ("https://blue.smarthub.coop/", "blue.smarthub.coop"),
+        ("http://blue.smarthub.coop/ui/#/login?next=usage", "blue.smarthub.coop"),
+        # A fully qualified name ends in a dot; the dot is not part of the
+        # provider and used to leave the suffix in place, doubling it.
+        ("blue.", "blue.smarthub.coop"),
+        ("blue.smarthub.coop.", "blue.smarthub.coop"),
+        # 443 is the port the client connects to anyway, so it is dropped
+        # rather than pasted into the host name.
+        ("host:443", "host.smarthub.coop"),
+        ("https://blue.smarthub.coop:443/ui/", "blue.smarthub.coop"),
+        ("co-op-7", "co-op-7.smarthub.coop"),
+        ("a" * 63, f"{'a' * 63}.smarthub.coop"),
+    ],
+)
+async def test_provider_forms_normalize(hass: HomeAssistant, provider, host):
+    result = await _start(hass)
+    with patch(GET_LOCS, return_value=ONE), patch(SETUP, return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**USER, "provider": provider}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["host"] == host
+    assert result["result"].unique_id == f"{host}_1000001_900001"
+    assert result["title"] == f"{host.split('.')[0].title()} 1000001"
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        # The fragment or query swallowed the suffix, so the login went to
+        # https://example.com#.smarthub.coop/, which is example.com.
+        "example.com#",
+        "example.com?",
+        "https://example.com/#",
+        "",
+        "   ",
+        # The bare portal domain is not a provider and used to become
+        # smarthub.coop.smarthub.coop.
+        "smarthub.coop",
+        "https://smarthub.coop/",
+        ".smarthub.coop",
+        "blue.smarthub.coop.smarthub.coop",
+        "blue.example.com",
+        "blue bonnet",
+        "blue_bonnet",
+        "-blue",
+        "blue-",
+        "a" * 64,
+        # The client always uses port 443, so any other port would be
+        # silently ignored; a malformed one is not a port at all.
+        "blue:8443",
+        "blue:abc",
+        "blue@example.com",
+        "[2001:db8::1]",
+        "https://[",
+    ],
+)
+async def test_invalid_provider_is_refused_before_login(hass: HomeAssistant, provider):
+    result = await _start(hass)
+    login = AsyncMock(return_value=ONE)
+    with patch(GET_LOCS, login), patch(SETUP, return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**USER, "provider": provider}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"provider": "invalid_provider"}
+    # The password must never be sent to a host the check refused.
+    login.assert_not_awaited()
+
+
+async def test_invalid_provider_can_be_corrected(hass: HomeAssistant):
+    result = await _start(hass)
+    with patch(GET_LOCS, return_value=ONE), patch(SETUP, return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**USER, "provider": "example.com#"}
+        )
+        assert result["errors"] == {"provider": "invalid_provider"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**USER, "provider": "blue"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["host"] == "blue.smarthub.coop"
 
 
 async def test_multiple_locations_asks(hass: HomeAssistant):

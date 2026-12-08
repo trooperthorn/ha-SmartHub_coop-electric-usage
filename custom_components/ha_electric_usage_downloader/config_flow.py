@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -30,19 +32,52 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+# One DNS label: letters and digits, with hyphens allowed inside, at most 63
+# characters. Every SmartHub co-op portal is exactly one such label under
+# SMARTHUB_DOMAIN.
+_PROVIDER_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+# The client always connects with https on its default port.
+_HTTPS_PORT = 443
+
+
+class InvalidProvider(ValueError):
+    """The provider field does not name exactly one SmartHub portal."""
+
+
 def _normalize_provider(value: str) -> str:
     """Turn a provider name or a pasted portal URL into a SmartHub host.
 
     Accepts a bare provider like ``bluebonnet``, a full host like
-    ``bluebonnet.smarthub.coop``, or a pasted portal URL, and always returns
+    ``bluebonnet.smarthub.coop``, or a pasted portal URL, and returns
     ``<provider>.smarthub.coop``.
+
+    The result becomes the host of every request, including the login that
+    carries the password, and part of the unique ID and title, so anything
+    that does not reduce to one DNS label under ``smarthub.coop`` raises
+    ``InvalidProvider`` instead of being passed on. Splitting the text by hand
+    used to let ``example.com#`` through as ``example.com#.smarthub.coop``,
+    which a URL parser reads as host ``example.com``.
+
+    A port other than 443 is refused rather than dropped, because the client
+    would silently connect to 443 instead.
     """
-    value = value.strip().lower()
-    for prefix in ("https://", "http://"):
-        value = value.removeprefix(prefix)
-    value = value.split("/", 1)[0]
-    value = value.removesuffix(f".{SMARTHUB_DOMAIN}").strip(".")
-    return f"{value}.{SMARTHUB_DOMAIN}"
+    text = value.strip().lower()
+    if "://" not in text:
+        text = f"https://{text}"
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname
+        port = parts.port
+    except ValueError as err:
+        raise InvalidProvider(value) from err
+    if not host or port not in (None, _HTTPS_PORT):
+        raise InvalidProvider(value)
+    label = host.removesuffix(".").removesuffix(f".{SMARTHUB_DOMAIN}")
+    # fullmatch, because "$" in re.match would also accept a trailing newline.
+    if not _PROVIDER_LABEL.fullmatch(label):
+        raise InvalidProvider(value)
+    return f"{label}.{SMARTHUB_DOMAIN}"
 
 
 class SmartHubConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -80,22 +115,29 @@ class SmartHubConfigFlow(ConfigFlow, domain=DOMAIN):
         """Collect the portal host and credentials, and verify them."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = {
-                CONF_HOST: _normalize_provider(user_input[CONF_PROVIDER]),
-                CONF_USERNAME: user_input[CONF_USERNAME],
-                CONF_PASSWORD: user_input[CONF_PASSWORD],
-            }
-            locations, error = await self._async_try_login(data)
-            if error:
-                errors["base"] = error
-            elif not locations:
-                errors["base"] = "no_locations"
+            try:
+                host = _normalize_provider(user_input[CONF_PROVIDER])
+            except InvalidProvider:
+                # Show the form again without trying to log in, so the
+                # password is never sent to a host that failed the check.
+                errors[CONF_PROVIDER] = "invalid_provider"
             else:
-                self._data = data
-                self._locations = locations
-                if len(locations) == 1:
-                    return await self._async_create(locations[0])
-                return await self.async_step_location()
+                data = {
+                    CONF_HOST: host,
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                }
+                locations, error = await self._async_try_login(data)
+                if error:
+                    errors["base"] = error
+                elif not locations:
+                    errors["base"] = "no_locations"
+                else:
+                    self._data = data
+                    self._locations = locations
+                    if len(locations) == 1:
+                        return await self._async_create(locations[0])
+                    return await self.async_step_location()
 
         return self.async_show_form(
             step_id="user",
