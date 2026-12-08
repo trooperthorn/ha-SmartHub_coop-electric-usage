@@ -100,3 +100,7 @@ Earlier versions scraped `/Login.html` and `/Usage/Usage.htm`. Existing entries 
 ## Support
 
 Report issues on the [GitHub repository](https://github.com/trooperthorn/ha-SmartHub_coop-electric-usage/issues).
+
+## Credits
+
+This repository began as a fork of [smue86/ha-electric-usage-downloader](https://github.com/smue86/ha-electric-usage-downloader), whose original code Kasey Batterman wrote in 2024. That repository publishes no license. Releases up to and including v2026.09.04.1 contained the upstream code. Starting with v2026.09.22.1 the integration was rewritten around the portal's JSON services, and it keeps the upstream integration domain, `ha_electric_usage_downloader`, so existing installations upgrade in place.
