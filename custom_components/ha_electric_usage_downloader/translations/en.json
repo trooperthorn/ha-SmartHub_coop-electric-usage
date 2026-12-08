@@ -25,6 +25,7 @@
       }
     },
     "error": {
+      "invalid_provider": "Enter only the provider name, the part before .smarthub.coop, using letters, digits and hyphens. A full host such as bluebonnet.smarthub.coop, or the portal address copied from your browser, also works.",
       "invalid_auth": "The portal rejected the username or password.",
       "cannot_connect": "Could not reach the portal. Check the provider name.",
       "no_locations": "This login has no service locations.",
